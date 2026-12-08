@@ -58,7 +58,8 @@ class DBClass
 
     // Restringe a condição aos registros não excluídos logicamente.
     // Só tem efeito em models com softDelete: nos demais deleted_at nunca é preenchido.
-    protected static function activeCondition($where = 'true', $onlyActive = true)
+    // Pública para ser usada também pelas relações (OneToMany, ManyToOne, ManyToMany).
+    public static function activeCondition($where = 'true', $onlyActive = true)
     {
         if($where === null || $where === '')
             $where = 'true';

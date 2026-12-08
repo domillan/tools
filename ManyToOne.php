@@ -10,13 +10,15 @@ class ManyToOne implements Relation
         $this->classOutra = $classOutra;
         $this->foreignKey = $foreignKey;
         $this->objLocal = $objLocal;
+        // Guarda o vínculo mesmo que o relacionado esteja excluído,
+        // para que save() não grave a chave estrangeira como NULL.
         if($this->objLocal->getPrimary()!==null)
-        $this->objeto = $this->getId();
+        $this->objeto = $this->getId(false);
     }
 
-    public function getId()
+    public function getId($onlyActive = true)
     {
-        if($obj = $this->first())
+        if($obj = $this->first('true', $onlyActive))
 			return $obj->getPrimary();
         else
             return null;
@@ -32,20 +34,26 @@ class ManyToOne implements Relation
         return $this->objLocal::table.'.'.$this->objLocal::primary.' = '.$this->objLocal->getPrimary()." and ($where)";
     }
 
-    public function all()
+    // Condição da relação + filtro de exclusão lógica da classe relacionada.
+    private function fullCondition($where, $onlyActive)
     {
-        return $this->where();
+        return $this->classOutra::activeCondition($this->condition($where), $onlyActive);
     }
 
-    public function where($where = 'true')
+    public function all($onlyActive = true)
+    {
+        return $this->where('true', $onlyActive);
+    }
+
+    public function where($where = 'true', $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null)
-            return DB::selectObject($this->classOutra, ['table'=> $this->table(),'select'=>'distinct '.$this->classOutra::table.'.*', 'where'=> $this->condition($where)]);
+            return DB::selectObject($this->classOutra, ['table'=> $this->table(),'select'=>'distinct '.$this->classOutra::table.'.*', 'where'=> $this->fullCondition($where, $onlyActive)]);
         else
             return null;
     }
 
-    public function select($queryData = [], $simpleData=false)
+    public function select($queryData = [], $simpleData=false, $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null){
             if(! isset($queryData['table'])) {
@@ -54,12 +62,7 @@ class ManyToOne implements Relation
             if(! isset($queryData['select'])) {
                 $queryData['select'] = 'distinct '.$this->classOutra::table.'.*';
             }
-            if(! isset($queryData['where'])) {
-                $queryData['where'] = $this->condition('true');
-            }
-            else {
-                $queryData['where'] = $this->condition($queryData['where']);
-            }
+            $queryData['where'] = $this->fullCondition($queryData['where'] ?? 'true', $onlyActive);
 
             if($simpleData)
                 return DB::select($this->classOutra::table, $queryData);
@@ -70,14 +73,14 @@ class ManyToOne implements Relation
 
             return null;
         }
-    }    
+    }
 
-    public function first($where = 'true')
+    public function first($where = 'true', $onlyActive = true)
     {
         $lista = [];
 
         if($this->objLocal->getPrimary()!==null)
-            $lista = $this->where($where);
+            $lista = $this->where($where, $onlyActive);
 
         return (sizeof($lista))? $lista[0] : null;
     }
@@ -86,11 +89,10 @@ class ManyToOne implements Relation
         return $this->objeto;
     }
 
-    public function get($where = 'true')
+    public function get($where = 'true', $onlyActive = true)
     {
-        $tableOutra = $this->classOutra::table;
-        $tableLocal = $this->objLocal::table;
-        return DB::selectObject($this->classOutra, [ 'where'=> $this->objeto." = ".$this->classOutra::primary . " and $where"]);
+        $condition = $this->classOutra::table.'.'.$this->classOutra::primary." = ".DB::quote($this->objeto)." and ($where)";
+        return DB::selectObject($this->classOutra, [ 'where'=> $this->classOutra::activeCondition($condition, $onlyActive)]);
     }
     public function __set ($name, $value)
     {
@@ -140,7 +142,7 @@ class ManyToOne implements Relation
 
     public function refresh()
     {
-        $this->objeto = $this->getId();
+        $this->objeto = $this->getId(false);
     }
 
 }

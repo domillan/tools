@@ -18,10 +18,10 @@ class ManyToMany implements Relation
             $this->refresh();
     }
 
-    public function getIds()
+    public function getIds($onlyActive = true)
     {
         $ids = [];
-        foreach($this->all() as $obj)
+        foreach($this->all($onlyActive) as $obj)
         {
             $ids[]=$obj->getPrimary();
         }
@@ -38,20 +38,26 @@ class ManyToMany implements Relation
         return "$this->tabelaRel.$this->foreignKeyLocal = ".$this->objLocal->getPrimary()." and ($where)";
     }
 
-    public function all()
+    // Condição da relação + filtro de exclusão lógica da classe relacionada.
+    private function fullCondition($where, $onlyActive)
     {
-        return $this->where();
+        return $this->classOutra::activeCondition($this->condition($where), $onlyActive);
     }
 
-    public function where($where = 'true')
+    public function all($onlyActive = true)
+    {
+        return $this->where('true', $onlyActive);
+    }
+
+    public function where($where = 'true', $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null)
-            return DB::selectObject($this->classOutra, ['table'=>$this->table(), 'select'=>'distinct '.$this->classOutra::table.'.*','where'=> $this->condition($where)]);
+            return DB::selectObject($this->classOutra, ['table'=>$this->table(), 'select'=>'distinct '.$this->classOutra::table.'.*','where'=> $this->fullCondition($where, $onlyActive)]);
         else
             return [];
     }
 
-    public function select($queryData = [], $simpleData = false)
+    public function select($queryData = [], $simpleData = false, $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null){
             if(! isset($queryData['select'])) {
@@ -60,12 +66,7 @@ class ManyToMany implements Relation
             if(! isset($queryData['table'])) {
                 $queryData['table'] = $this->table();
             }
-            if(! isset($queryData['where'])) {
-                $queryData['where'] = $this->condition('true');
-            }
-            else {
-                $queryData['where'] = $this->condition($queryData['where']);
-            }
+            $queryData['where'] = $this->fullCondition($queryData['where'] ?? 'true', $onlyActive);
 
             if($simpleData)
             return DB::select($this->classOutra::table, $queryData);
@@ -77,12 +78,12 @@ class ManyToMany implements Relation
         }
     }
 
-    public function first($where = 'true')
+    public function first($where = 'true', $onlyActive = true)
     {
         $lista = [];
 
         if($this->objLocal->getPrimary()!==null)
-            $lista = DB::selectObject($this->classOutra,['table'=>$this->table(), 'select'=>'distinct '.$this->classOutra::table.'.*','where'=>$this->condition($where), 'limit'=>1]);
+            $lista = DB::selectObject($this->classOutra,['table'=>$this->table(), 'select'=>'distinct '.$this->classOutra::table.'.*','where'=>$this->fullCondition($where, $onlyActive), 'limit'=>1]);
 
         return (sizeof($lista))? $lista[0] : null;
     }
@@ -91,13 +92,10 @@ class ManyToMany implements Relation
         return $this->lista;
     }
 
-    public function get($where = 'true')
+    public function get($where = 'true', $onlyActive = true)
     {
-        $primary = $this->classOutra::primary;
-        //if($this->objLocal->getPrimary()!==null)
-            return DB::selectObject($this->classOutra, ['where'=> DB::in($this->classOutra::primary, $this->lista) . " and $where"]);
-        //else
-            return [];
+        $condition = DB::in($this->classOutra::table.'.'.$this->classOutra::primary, $this->lista) . " and ($where)";
+        return DB::selectObject($this->classOutra, ['where'=> $this->classOutra::activeCondition($condition, $onlyActive)]);
     }
     public function __set ($name, $value)
     {
@@ -112,10 +110,10 @@ class ManyToMany implements Relation
     }
 
 
-    public function pivots($where = 'true')
+    public function pivots($where = 'true', $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null) {
-            $lista = DB::select($this->table(), ['select' => $this->tabelaRel . '.*', 'where' => $this->condition($where)]);
+            $lista = DB::select($this->table(), ['select' => $this->tabelaRel . '.*', 'where' => $this->fullCondition($where, $onlyActive)]);
             $listaOrdenada = [];
             foreach($lista as $pivot)
             {
@@ -129,14 +127,14 @@ class ManyToMany implements Relation
             return [];
     }
 
-    public function pivot($obj)
+    public function pivot($obj, $onlyActive = true)
     {
         $id = DBClass::onlyPrimary($obj);
 
-        $where = "$this->tabelaRel.$this->foreignKeyOutra = $id";
+        $where = "$this->tabelaRel.$this->foreignKeyOutra = ".DB::quote($id);
 
         if($this->objLocal->getPrimary()!==null) {
-            $lista = DB::select($this->table(), ['select' => $this->tabelaRel . '.*', 'where' => $this->condition($where), 'limit'=>1]);;
+            $lista = DB::select($this->table(), ['select' => $this->tabelaRel . '.*', 'where' => $this->fullCondition($where, $onlyActive), 'limit'=>1]);
             return (sizeof($lista)) ? $lista[0] : null;
         }
         else
@@ -171,23 +169,32 @@ class ManyToMany implements Relation
         $this->pivots[$id] = $data;
     }
 
-	public function getPivotField($obj, $field)
+	public function getPivotField($obj, $field, $onlyActive = true)
 	{
-		$pivot = $this->getPivot($obj);
+		$pivot = $this->getPivot($obj, $onlyActive);
 		return  ($pivot!=null)? $pivot[$field] : null;
 	}
 
-    public function getPivot($obj)
+    public function getPivot($obj, $onlyActive = true)
     {
-        $this->fillPivots();
         $id = DBClass::onlyPrimary($obj);
-        return (isset($this->pivots[$id])) ? $this->pivots[$id] : null;
+        $pivots = $this->getPivots($onlyActive);
+        return (isset($pivots[$id])) ? $pivots[$id] : null;
     }
 
-    public function getPivots()
+    // Pivôs em memória (incluindo alterações ainda não salvas).
+    // Com $onlyActive, omite os de registros relacionados excluídos logicamente.
+    public function getPivots($onlyActive = true)
     {
         $this->fillPivots();
-        return $this->pivots;
+        if(!$onlyActive || !$this->classOutra::usesSoftDelete())
+            return $this->pivots;
+
+        $ativos = [];
+        foreach($this->get('true', true) as $obj)
+            $ativos[] = $obj->getPrimary();
+
+        return array_filter($this->pivots, fn($id) => in_array($id, $ativos), ARRAY_FILTER_USE_KEY);
     }
 
     public function set(...$arguments)
@@ -230,7 +237,7 @@ class ManyToMany implements Relation
 			if(!sizeof($this->lista))
 				DB::delete($this->tabelaRel, $this->condition());
 			else {
-				$listaAntiga = $this->getIds();
+				$listaAntiga = $this->getIds(false);
 				$insert = array_diff($this->lista, $listaAntiga);
 				$update = array_intersect($listaAntiga, $this->lista);
 
@@ -280,9 +287,11 @@ class ManyToMany implements Relation
         }
     }
 
+    // A lista interna guarda todos os vínculos, inclusive de excluídos,
+    // para que save() não apague da tabela pivô registros apenas por estarem inativos.
     public function refresh()
     {
-        $this->pivots = $this->pivots();
+        $this->pivots = $this->pivots('true', false);
         $this->lista = array_keys($this->pivots);
     }
 

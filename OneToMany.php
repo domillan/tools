@@ -10,14 +10,16 @@ class OneToMany implements Relation
         $this->classOutra = $classOutra;
         $this->foreignKey = $foreignKey;
         $this->objLocal = $objLocal;
+        // A lista interna guarda todos os vínculos, inclusive de excluídos,
+        // para que save() não desvincule registros apenas por estarem inativos.
         if($this->objLocal->getPrimary()!==null)
-        $this->lista = $this->getIds();
+        $this->lista = $this->getIds(false);
     }
 
-    public function getIds()
+    public function getIds($onlyActive = true)
     {
         $ids = [];
-        foreach($this->all() as $obj)
+        foreach($this->all($onlyActive) as $obj)
         {
             $ids[]=$obj->getPrimary();
         }
@@ -26,31 +28,32 @@ class OneToMany implements Relation
 
     public function condition($where = 'true')
     {
-        return "$this->foreignKey = ".$this->objLocal->getPrimary()." and ($where)";
+        return $this->classOutra::table.".$this->foreignKey = ".$this->objLocal->getPrimary()." and ($where)";
     }
 
-    public function all()
+    // Condição da relação + filtro de exclusão lógica da classe relacionada.
+    private function fullCondition($where, $onlyActive)
     {
-        return $this->where();
+        return $this->classOutra::activeCondition($this->condition($where), $onlyActive);
     }
 
-    public function where($where = 'true')
+    public function all($onlyActive = true)
+    {
+        return $this->where('true', $onlyActive);
+    }
+
+    public function where($where = 'true', $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null)
-            return DB::selectObject($this->classOutra, ['where'=> $this->condition($where)]);
+            return DB::selectObject($this->classOutra, ['where'=> $this->fullCondition($where, $onlyActive)]);
         else
             return [];
     }
 
-    public function select($queryData = [], $simpleData = false)
+    public function select($queryData = [], $simpleData = false, $onlyActive = true)
     {
         if($this->objLocal->getPrimary()!==null){
-            if(! isset($queryData['where'])) {
-                $queryData['where'] = $this->condition('true');
-            }
-            else {
-                $queryData['where'] = $this->condition($queryData['where']);
-            }
+            $queryData['where'] = $this->fullCondition($queryData['where'] ?? 'true', $onlyActive);
 
             if($simpleData)
                 return DB::select($this->classOutra::table, $queryData);
@@ -62,12 +65,12 @@ class OneToMany implements Relation
         }
     }
 
-    public function first($where = 'true')
+    public function first($where = 'true', $onlyActive = true)
     {
         $lista = [];
 
         if($this->objLocal->getPrimary()!==null)
-        $lista = DB::selectObject($this->classOutra,['where'=>$this->condition($where), 'limit'=>1]);
+        $lista = DB::selectObject($this->classOutra,['where'=>$this->fullCondition($where, $onlyActive), 'limit'=>1]);
 
         return (sizeof($lista))? $lista[0] : null;
     }
@@ -76,10 +79,10 @@ class OneToMany implements Relation
         return $this->lista;
     }
 
-    public function get($where = 'true')
+    public function get($where = 'true', $onlyActive = true)
     {
-        $primary = $this->classOutra::primary;
-        return DB::selectObject($this->classOutra, ['where'=> DB::in($this->classOutra::primary, $this->lista) . " and $where"]);
+        $condition = DB::in($this->classOutra::table.'.'.$this->classOutra::primary, $this->lista) . " and ($where)";
+        return DB::selectObject($this->classOutra, ['where'=> $this->classOutra::activeCondition($condition, $onlyActive)]);
     }
     public function __set ($name, $value)
     {
@@ -124,7 +127,7 @@ class OneToMany implements Relation
     public function save()
     {
 		if($this->objLocal->getPrimary()!==null){
-            $delete = array_diff($this->getIds(), $this->lista);
+            $delete = array_diff($this->getIds(false), $this->lista);
             $primary = $this->classOutra::primary;
             DB::update($this->classOutra::table, [$this->foreignKey=>$this->objLocal->getPrimary()], DB::in($primary, $this->lista));
             DB::update($this->classOutra::table, [$this->foreignKey=>null], DB::in($primary, $delete));
@@ -137,7 +140,7 @@ class OneToMany implements Relation
 
     public function refresh()
     {
-        $this->lista = $this->getIds();
+        $this->lista = $this->getIds(false);
     }
 
 }
