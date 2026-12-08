@@ -49,10 +49,10 @@ class ManyToOne implements Relation
     {
         if($this->objLocal->getPrimary()!==null){
             if(! isset($queryData['table'])) {
-                $queryData['table'] = 'distinct '.$this->classOutra::table.'.*';
+                $queryData['table'] = $this->table();
             }
             if(! isset($queryData['select'])) {
-                $queryData['select'] = $this->table();
+                $queryData['select'] = 'distinct '.$this->classOutra::table.'.*';
             }
             if(! isset($queryData['where'])) {
                 $queryData['where'] = $this->condition('true');

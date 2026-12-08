@@ -20,7 +20,7 @@ class DB
 		if(sizeof($array)==0)
 			return 'false';
 		
-        $lista = implode(',', $array);
+        $lista = implode(',', array_map([self::class, 'quote'], $array));
         return "$field in ($lista)";
     }
     public static function notIn($field, $array)
@@ -28,8 +28,16 @@ class DB
 		if(sizeof($array)==0)
 			return 'true';
 		
-        $lista = implode(',', $array);
+        $lista = implode(',', array_map([self::class, 'quote'], $array));
         return "$field not in ($lista)";
+    }
+
+    // Escapa um valor para uso seguro dentro de SQL montado como string.
+    public static function quote($value)
+    {
+        if($value === null)
+            return 'NULL';
+        return self::getConnection()->quote((string)$value);
     }
 
     public static function debugOn()
@@ -180,7 +188,7 @@ class DB
         $sql = substr($sql, 0, -1)." where $where";
         self::setLastQuery($sql);
 		$stmt = self::getConnection()->prepare($sql);
-        if($stmt->execute($fields));
+        if($stmt->execute($fields))
             return true;
 
         return false;

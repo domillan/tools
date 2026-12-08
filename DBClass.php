@@ -3,6 +3,8 @@
 class DBClass
 {
     protected $data = [],$relations=[];
+    // Valor de deleted_at vindo do banco. Fica fora de $data para não entrar em insert/update.
+    protected $deletedAt = null;
 
     public function __construct($arguments=[])
     {
@@ -48,36 +50,60 @@ class DBClass
         return $value;
     }
 
-    public static function select($arguments = [])
+    // Indica se o model usa exclusão lógica (coluna deleted_at).
+    public static function usesSoftDelete()
     {
+        return defined(static::class.'::softDelete') && static::softDelete == true;
+    }
+
+    // Restringe a condição aos registros não excluídos logicamente.
+    // Só tem efeito em models com softDelete: nos demais deleted_at nunca é preenchido.
+    protected static function activeCondition($where = 'true', $onlyActive = true)
+    {
+        if($where === null || $where === '')
+            $where = 'true';
+
+        if(!$onlyActive || !static::usesSoftDelete())
+            return $where;
+
+        return "($where) AND ".static::table.".deleted_at IS NULL";
+    }
+
+    public static function select($arguments = [], $onlyActive = true)
+    {
+        $arguments['where'] = static::activeCondition($arguments['where'] ?? 'true', $onlyActive);
         return DB::selectObject(get_called_class(), $arguments);
     }
 
-    public static function all()
+    public static function all($onlyActive = true)
     {
-        return self::select();
+        return self::select([], $onlyActive);
     }
 
-    public static function where($where = 'true')
+    public static function where($where = 'true', $onlyActive = true)
     {
-        return self::select(['where'=>$where]);
+        return self::select(['where'=>$where], $onlyActive);
     }
 
-    public static function first($where = 'true')
+    public static function first($where = 'true', $onlyActive = true)
     {
-        $lista = self::select(['where'=>$where, 'limit'=>1]);
+        $lista = self::select(['where'=>$where, 'limit'=>1], $onlyActive);
         return (sizeof($lista))? $lista[0] : null;
     }
-    public static function find($pk)
+    public static function find($pk, $onlyActive = true)
     {
         $class = get_called_class();
-        $lista = self::select(['where'=> ($class::primary." = '$pk'")]);
+        $lista = self::select(['where'=> ($class::table.'.'.$class::primary." = ".DB::quote($pk)), 'limit'=>1], $onlyActive);
         return (sizeof($lista))? $lista[0] : null;
     }
-    
-    public static function paginate($pular, $quantidade, $orderBy="ASC")
+
+    public static function paginate($pular, $quantidade, $orderBy="ASC", $onlyActive = true)
     {
-        return self::select(['orderBy'=>$orderBy, 'limit'=>$quantidade,'offset'=>$pular]);
+        // Só a direção (ASC/DESC) não é um ORDER BY válido: ordena pela chave primária.
+        if(in_array(strtoupper(trim($orderBy)), ['ASC', 'DESC']))
+            $orderBy = static::table.'.'.static::primary.' '.strtoupper(trim($orderBy));
+
+        return self::select(['orderBy'=>$orderBy, 'limit'=>$quantidade,'offset'=>$pular], $onlyActive);
     }
     
     public function __set ($name, $value)
@@ -119,12 +145,27 @@ class DBClass
             {
                 $this->data[$key] = $value;
             }
+            elseif($key === 'deleted_at')
+            {
+                $this->deletedAt = $value;
+            }
         }
+    }
+
+    // true se a instância não foi excluída logicamente.
+    // Models sem softDelete são sempre considerados ativos.
+    public function isActive()
+    {
+        if(!static::usesSoftDelete())
+            return true;
+
+        return $this->deletedAt === null || $this->deletedAt === '';
     }
     public function save($saveRelations = true)
     {
         $pk = @$this->data[$this::primary];
-        if($pk!=null && $this::find($pk))
+        // Inclui excluídos logicamente: o registro ainda existe e deve ser atualizado, não reinserido.
+        if($pk!=null && $this::find($pk, false))
         {
             $r = $this->update();
         }
@@ -165,12 +206,12 @@ class DBClass
     public function update()
     {
         $pk = $this->data[$this::primary];
-        return DB::update($this::table, $this(),$this::primary." = '$pk'");
+        return DB::update($this::table, $this(),$this::primary." = ".DB::quote($pk));
     }
 
     public function delete($forceHardDelete = false)
     {
-		if($this::softDelete == true && $forceHardDelete == false)
+		if(static::usesSoftDelete() && $forceHardDelete == false)
 			return $this->softDelete();
 		else
 			return $this->hardDelete();
@@ -179,23 +220,27 @@ class DBClass
 	protected function hardDelete()
     {
 		$pk = $this->data[$this::primary];
-        return DB::delete($this::table,$this::primary." = '$pk'");
+        return DB::delete($this::table,$this::primary." = ".DB::quote($pk));
 	}
 	
 	protected function softDelete()
     {
 		$pk = $this->data[$this::primary];
-		return DB::query("UPDATE ".$this::table. "SET deleted_at NOW() WHERE ",$this::primary." = '$pk'");
-		
+		$ok = DB::query("UPDATE ".$this::table." SET deleted_at = NOW() WHERE ".$this::primary." = ".DB::quote($pk)) !== false;
+		if($ok)
+			$this->deletedAt = date('Y-m-d H:i:s');
+		return $ok;
+
 	}
 
     public function refresh()
     {
 		$class = get_called_class();
         $pk = $this->data[$class::primary];
-        if($self = $this::find($pk))
+        if($self = $this::find($pk, false))
         {
             $this->set($self());
+			$this->deletedAt = $self->deletedAt;
 			$this->relations=[];
             return true;
         }
