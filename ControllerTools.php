@@ -51,14 +51,23 @@ function request($campos)
 
 function url()
 {
-	return root($_SERVER['REQUEST_URI']);
+	// REQUEST_URI já inclui a pasta de instalação.
+	return $_SERVER['REQUEST_URI'];
 }
 
 function path()
 {
 	$path = explode("?", $_SERVER['REQUEST_URI'])[0];
 
-	$path = str_replace ( '#'.root() , '' , '#'.$path);
+	// Remove a pasta de instalação do início (ex.: /escritorio/pessoas/lista -> pessoas/lista).
+	$base = base();
+	if($base !== '' && ($path === $base || strpos($path, $base.'/') === 0))
+		$path = substr($path, strlen($base));
+	$path = ltrim($path, '/');
+
+	// Só letras, números, _, - e / (sem "..": nunca sai da pasta control/).
+	if(!preg_match('#^[a-zA-Z0-9_\-/]*(\.php)?$#', $path) || strpos($path, '..') !== false)
+		return "control/404.php";
 
 	if($path == '')
 	$path = 'index';
@@ -72,14 +81,21 @@ function path()
 	return "control/404.php";
 }
 
+// Pasta onde o sistema está instalado, a partir da raiz do site: '' na raiz do domínio
+// (produção) ou '/escritorio' em http://localhost/escritorio (XAMPP). Vem do caminho do index.php.
+function base()
+{
+	static $base = null;
+	if($base === null)
+		$base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+	return $base;
+}
+
 function root($path='')
 {
 	$path = preg_replace ('/^\//' , '',  $path);
 
-	if($_SERVER['HTTP_HOST']!='localhost')
-		return "/$path";
-	
-	return "/$path";
+	return base()."/$path";
 }
 
 

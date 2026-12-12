@@ -98,13 +98,14 @@ class DBClass
         return (sizeof($lista))? $lista[0] : null;
     }
 
-    public static function paginate($pular, $quantidade, $orderBy="ASC", $onlyActive = true)
+    // $where opcional restringe as linhas (ex.: só as tarefas de um usuário).
+    public static function paginate($pular, $quantidade, $orderBy="ASC", $onlyActive = true, $where = 'true')
     {
         // Só a direção (ASC/DESC) não é um ORDER BY válido: ordena pela chave primária.
         if(in_array(strtoupper(trim($orderBy)), ['ASC', 'DESC']))
             $orderBy = static::table.'.'.static::primary.' '.strtoupper(trim($orderBy));
 
-        return self::select(['orderBy'=>$orderBy, 'limit'=>$quantidade,'offset'=>$pular], $onlyActive);
+        return self::select(['where'=>$where, 'orderBy'=>$orderBy, 'limit'=>(int)$quantidade,'offset'=>(int)$pular], $onlyActive);
     }
     
     public function __set ($name, $value)
@@ -233,6 +234,31 @@ class DBClass
 		return $ok;
 
 	}
+
+    // Desfaz a exclusão lógica.
+    public function restore()
+    {
+		if(!static::usesSoftDelete())
+			return false;
+		$pk = $this->data[$this::primary];
+		$ok = DB::query("UPDATE ".$this::table." SET deleted_at = NULL WHERE ".$this::primary." = ".DB::quote($pk)) !== false;
+		if($ok)
+			$this->deletedAt = null;
+		return $ok;
+    }
+
+    // Quando foi excluído logicamente (null se ativo).
+    public function deletedAt()
+    {
+        return $this->deletedAt;
+    }
+
+    // Só os excluídos logicamente.
+    public static function excluidos($orderBy = null)
+    {
+        $arguments = ['where'=>static::table.'.deleted_at is not null', 'orderBy'=>$orderBy ?? static::table.'.deleted_at desc'];
+        return self::select($arguments, false);
+    }
 
     public function refresh()
     {
